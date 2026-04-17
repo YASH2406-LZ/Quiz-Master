@@ -1,0 +1,99 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ==========================================
+    // HELPER FUNCTIONS
+    // ==========================================
+
+    // Check if user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Get the current user's role from the users collection
+    function getUserRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    // Check if the current user is an admin
+    function isAdmin() {
+      return isAuthenticated() && getUserRole() == 'admin';
+    }
+
+    // Check if the current user is a student
+    function isStudent() {
+      return isAuthenticated() && getUserRole() == 'student';
+    }
+
+    // Check if the user is accessing their own document
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // ==========================================
+    // USERS COLLECTION
+    // /users/{userId}
+    // ==========================================
+    match /users/{userId} {
+      // Any authenticated user can read any user profile
+      // (needed for admin to see student info)
+      allow read: if isAuthenticated();
+
+      // Users can only create/update their own profile
+      allow create: if isOwner(userId);
+      allow update: if isOwner(userId);
+
+      // Only admin can delete user profiles
+      allow delete: if isAdmin();
+    }
+
+    // ==========================================
+    // QUIZZES COLLECTION
+    // /quizzes/{quizId}
+    // ==========================================
+    match /quizzes/{quizId} {
+      // Any authenticated user (admin or student) can read quizzes
+      allow read: if isAuthenticated();
+
+      // Only admins can create, update, or delete quizzes
+      allow create: if isAdmin();
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
+
+      // ==========================================
+      // QUESTIONS SUB-COLLECTION
+      // /quizzes/{quizId}/questions/{questionId}
+      // ==========================================
+      match /questions/{questionId} {
+        // Any authenticated user can read questions (needed to attempt quiz)
+        allow read: if isAuthenticated();
+
+        // Only admins can create, update, or delete questions
+        allow create: if isAdmin();
+        allow update: if isAdmin();
+        allow delete: if isAdmin();
+      }
+    }
+
+    // ==========================================
+    // RESULTS COLLECTION
+    // /results/{resultId}
+    // ==========================================
+    match /results/{resultId} {
+      // Admin can read ALL results
+      // Students can only read their OWN results
+      allow read: if isAdmin() || 
+                     (isAuthenticated() && resource.data.studentId == request.auth.uid);
+
+      // Any authenticated user can create a result (submit a quiz)
+      // Validate that the studentId matches the authenticated user
+      allow create: if isAuthenticated() && 
+                       request.resource.data.studentId == request.auth.uid;
+
+      // Results cannot be updated or deleted (immutable submissions)
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+  }
+}
